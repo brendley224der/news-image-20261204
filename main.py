@@ -1,476 +1,386 @@
 #!/usr/bin/env python3
-"""news-image-20261204: draw one image summing up the world news of
-Friday 4 December 2026, as a newspaper front page.
+"""news-image-20261204: one picture that sums up the world news of
+Friday 4 December 2026, drawn as a newspaper front page.
 
-Pure standard library only (zlib + struct + binascii for the PNG).
-No network, no randomness, no clock: running it twice writes the
-same bytes.
+Pure standard library only. No network, no randomness, no clock:
+running it twice writes the same bytes to /output/entry.png.
 """
 
-import binascii
-import os
-import struct
-import zlib
+import binascii, os, struct, zlib
 
-W, H = 1024, 1024
+SIZE = 1024
 
-PAPER = (248, 244, 232)
-INK = (17, 17, 17)
-NAVY = (22, 35, 63)
-GOLD = (201, 162, 39)
-RED = (176, 30, 36)
-GREY = (90, 90, 90)
-LIGHT_GREY = (210, 205, 190)
-WHITE = (255, 255, 255)
-SKY = (135, 180, 220)
-GREEN = (46, 125, 50)
-
-# 5x7 bitmap font. Each glyph is 7 rows of 5 bits, "1" = ink.
-FONT = {
-    "A": ("01110", "10001", "10001", "11111", "10001", "10001", "10001"),
-    "B": ("11110", "10001", "10001", "11110", "10001", "10001", "11110"),
-    "C": ("01110", "10001", "10000", "10000", "10000", "10001", "01110"),
-    "D": ("11110", "10001", "10001", "10001", "10001", "10001", "11110"),
-    "E": ("11111", "10000", "10000", "11110", "10000", "10000", "11111"),
-    "F": ("11111", "10000", "10000", "11110", "10000", "10000", "10000"),
-    "G": ("01110", "10001", "10000", "10111", "10001", "10001", "01111"),
-    "H": ("10001", "10001", "10001", "11111", "10001", "10001", "10001"),
-    "I": ("01110", "00100", "00100", "00100", "00100", "00100", "01110"),
-    "J": ("00111", "00010", "00010", "00010", "00010", "10010", "01100"),
-    "K": ("10001", "10010", "10100", "11000", "10100", "10010", "10001"),
-    "L": ("10000", "10000", "10000", "10000", "10000", "10000", "11111"),
-    "M": ("10001", "11011", "10101", "10101", "10001", "10001", "10001"),
-    "N": ("10001", "11001", "10101", "10011", "10001", "10001", "10001"),
-    "O": ("01110", "10001", "10001", "10001", "10001", "10001", "01110"),
-    "P": ("11110", "10001", "10001", "11110", "10000", "10000", "10000"),
-    "Q": ("01110", "10001", "10001", "10001", "10101", "10010", "01101"),
-    "R": ("11110", "10001", "10001", "11110", "10100", "10010", "10001"),
-    "S": ("01111", "10000", "10000", "01110", "00001", "00001", "11110"),
-    "T": ("11111", "00100", "00100", "00100", "00100", "00100", "00100"),
-    "U": ("10001", "10001", "10001", "10001", "10001", "10001", "01110"),
-    "V": ("10001", "10001", "10001", "10001", "10001", "01010", "00100"),
-    "W": ("10001", "10001", "10001", "10101", "10101", "11011", "10001"),
-    "X": ("10001", "10001", "01010", "00100", "01010", "10001", "10001"),
-    "Y": ("10001", "10001", "01010", "00100", "00100", "00100", "00100"),
-    "Z": ("11111", "00001", "00010", "00100", "01000", "10000", "11111"),
-    "0": ("01110", "10001", "10011", "10101", "11001", "10001", "01110"),
-    "1": ("00100", "01100", "00100", "00100", "00100", "00100", "01110"),
-    "2": ("01110", "10001", "00001", "00110", "01000", "10000", "11111"),
-    "3": ("11111", "00010", "00100", "00010", "00001", "10001", "01110"),
-    "4": ("00010", "00110", "01010", "10010", "11111", "00010", "00010"),
-    "5": ("11111", "10000", "11110", "00001", "00001", "10001", "01110"),
-    "6": ("00110", "01000", "10000", "11110", "10001", "10001", "01110"),
-    "7": ("11111", "00001", "00010", "00100", "01000", "01000", "01000"),
-    "8": ("01110", "10001", "10001", "01110", "10001", "10001", "01110"),
-    "9": ("01110", "10001", "10001", "01111", "00001", "00010", "01100"),
-    " ": ("00000", "00000", "00000", "00000", "00000", "00000", "00000"),
-    ".": ("00000", "00000", "00000", "00000", "00000", "01100", "01100"),
-    ",": ("00000", "00000", "00000", "00000", "01100", "00100", "01000"),
-    "-": ("00000", "00000", "00000", "01110", "00000", "00000", "00000"),
-    "'": ("00100", "00100", "01000", "00000", "00000", "00000", "00000"),
-    "!": ("00100", "00100", "00100", "00100", "00100", "00000", "00100"),
-    "?": ("01110", "10001", "00001", "00110", "00100", "00000", "00100"),
-    "(": ("00010", "00100", "01000", "01000", "01000", "00100", "00010"),
-    ")": ("01000", "00100", "00010", "00010", "00010", "00100", "01000"),
-    "/": ("00001", "00010", "00010", "00100", "01000", "01000", "10000"),
-    "$": ("00100", "01111", "10100", "01110", "00101", "11110", "00100"),
-    "%": ("11001", "11010", "00010", "00100", "01000", "01011", "10011"),
-    "+": ("00000", "00100", "00100", "11111", "00100", "00100", "00000"),
-    ":": ("00000", "01100", "00000", "01100", "00000", "01100", "00000"),
-    ";": ("00000", "01100", "00000", "01100", "00100", "01000", "00000"),
-    "=": ("00000", "00000", "11111", "00000", "11111", "00000", "00000"),
-    "*": ("00000", "10101", "01110", "11111", "01110", "10101", "00000"),
+# Palette as hex values; rgb() below splits them into channels.
+PALETTE = {
+    "paper": 0xF8F4E8, "ink": 0x111111, "navy": 0x16233F,
+    "gold": 0xC9A227, "red": 0xB01E24, "grey": 0x5A5A5A,
+    "pale": 0xD2CDBE, "white": 0xFFFFFF, "sky": 0x87B4DC,
+    "green": 0x2E7D32, "flagblue": 0x003CB4, "flagyellow": 0xFCC300,
+    "flagred": 0xD20000, "peace": 0x005AB4,
 }
 
 
-def text_width(s, scale):
-    """Pixel width of s at the given scale (1px gap between glyphs)."""
-    return len(s) * 6 * scale - scale if s else 0
+def rgb(name):
+    v = PALETTE[name]
+    return ((v >> 16) & 255, (v >> 8) & 255, v & 255)
 
 
-class Canvas:
-    def __init__(self, w, h, bg):
-        self.w, self.h = w, h
-        self.px = bytearray(bg * (w * h))
-
-    def set(self, x, y, color):
-        if 0 <= x < self.w and 0 <= y < self.h:
-            i = (y * self.w + x) * 3
-            self.px[i:i + 3] = bytes(color)
-
-    def rect(self, x, y, w, h, color):
-        for yy in range(max(y, 0), min(y + h, self.h)):
-            base = (yy * self.w + max(x, 0)) * 3
-            span = min(x + w, self.w) - max(x, 0)
-            if span > 0:
-                self.px[base:base + span * 3] = bytes(color) * span
-
-    def hline(self, x, y, w, color):
-        self.rect(x, y, w, 1, color)
-
-    def vline(self, x, y, h, color):
-        self.rect(x, y, 1, h, color)
-
-    def line(self, x0, y0, x1, y1, color, width=1):
-        """Bresenham line, with thickness by parallel offsets."""
-        dx, dy = abs(x1 - x0), abs(y1 - y0)
-        sx = 1 if x0 < x1 else -1
-        sy = 1 if y0 < y1 else -1
-        err = dx - dy
-        x, y = x0, y0
-        half = width // 2
-        while True:
-            for ox in range(-half, half + 1):
-                for oy in range(-half, half + 1):
-                    self.set(x + ox, y + oy, color)
-            if x == x1 and y == y1:
-                return
-            e2 = 2 * err
-            if e2 > -dy:
-                err -= dy
-                x += sx
-            if e2 < dx:
-                err += dx
-                y += sy
-
-    def polyline(self, points, color, width=1):
-        for (x0, y0), (x1, y1) in zip(points, points[1:]):
-            self.line(x0, y0, x1, y1, color, width)
-
-    def circle(self, cx, cy, r, color):
-        for yy in range(cy - r, cy + r + 1):
-            dx = int((r * r - (yy - cy) ** 2) ** 0.5)
-            self.rect(cx - dx, yy, 2 * dx + 1, 1, color)
-
-    def ring(self, cx, cy, r, color, width=2):
-        for yy in range(cy - r - width, cy + r + width + 1):
-            for xx in range(cx - r - width, cx + r + width + 1):
-                d = ((xx - cx) ** 2 + (yy - cy) ** 2) ** 0.5
-                if r - width < d <= r:
-                    self.set(xx, yy, color)
-
-    def triangle(self, x0, y0, x1, y1, x2, y2, color):
-        minx, maxx = min(x0, x1, x2), max(x0, x1, x2)
-        miny, maxy = min(y0, y1, y2), max(y0, y1, y2)
-        d = (y1 - y2) * (x0 - x2) + (x2 - x1) * (y0 - y2)
-        if d == 0:
-            return
-        for yy in range(miny, maxy + 1):
-            for xx in range(minx, maxx + 1):
-                a = ((y1 - y2) * (xx - x2) + (x2 - x1) * (yy - y2)) / d
-                b = ((y2 - y0) * (xx - x2) + (x0 - x2) * (yy - y2)) / d
-                c = 1 - a - b
-                if a >= 0 and b >= 0 and c >= 0:
-                    self.set(xx, yy, color)
-
-    def text(self, x, y, s, scale, color):
-        # The bitmap font holds capitals only; render everything in caps.
-        s = s.upper()
-        for ci, ch in enumerate(s):
-            glyph = FONT.get(ch, FONT["?"])
-            ox = x + ci * 6 * scale
-            for row, bits in enumerate(glyph):
-                for col, bit in enumerate(bits):
-                    if bit == "1":
-                        self.rect(ox + col * scale, y + row * scale,
-                                  scale, scale, color)
-
-    def text_centered(self, y, s, scale, color):
-        self.text((self.w - text_width(s, scale)) // 2, y, s, scale, color)
+# 5x7 capitals. Each glyph is seven rows; each row is five bits packed
+# into an int, bit 4 on the left. Only capitals are drawn; text is
+# upper-cased before it is rendered.
+GLYPHS = {
+    "A": (0x0E, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11),
+    "B": (0x1E, 0x11, 0x11, 0x1E, 0x11, 0x11, 0x1E),
+    "C": (0x0E, 0x11, 0x10, 0x10, 0x10, 0x11, 0x0E),
+    "D": (0x1E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x1E),
+    "E": (0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x1F),
+    "F": (0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x10),
+    "G": (0x0E, 0x11, 0x10, 0x17, 0x11, 0x11, 0x0F),
+    "H": (0x11, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11),
+    "I": (0x0E, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0E),
+    "J": (0x07, 0x02, 0x02, 0x02, 0x02, 0x12, 0x0C),
+    "K": (0x11, 0x12, 0x14, 0x18, 0x14, 0x12, 0x11),
+    "L": (0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x1F),
+    "M": (0x11, 0x1B, 0x15, 0x15, 0x11, 0x11, 0x11),
+    "N": (0x11, 0x19, 0x15, 0x13, 0x11, 0x11, 0x11),
+    "O": (0x0E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E),
+    "P": (0x1E, 0x11, 0x11, 0x1E, 0x10, 0x10, 0x10),
+    "Q": (0x0E, 0x11, 0x11, 0x11, 0x15, 0x12, 0x0D),
+    "R": (0x1E, 0x11, 0x11, 0x1E, 0x14, 0x12, 0x11),
+    "S": (0x0F, 0x10, 0x10, 0x0E, 0x01, 0x01, 0x1E),
+    "T": (0x1F, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04),
+    "U": (0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E),
+    "V": (0x11, 0x11, 0x11, 0x11, 0x11, 0x0A, 0x04),
+    "W": (0x11, 0x11, 0x11, 0x15, 0x15, 0x1B, 0x11),
+    "X": (0x11, 0x11, 0x0A, 0x04, 0x0A, 0x11, 0x11),
+    "Y": (0x11, 0x11, 0x0A, 0x04, 0x04, 0x04, 0x04),
+    "Z": (0x1F, 0x01, 0x02, 0x04, 0x08, 0x10, 0x1F),
+    "0": (0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E),
+    "1": (0x04, 0x0C, 0x04, 0x04, 0x04, 0x04, 0x0E),
+    "2": (0x0E, 0x11, 0x01, 0x06, 0x08, 0x10, 0x1F),
+    "3": (0x1F, 0x02, 0x04, 0x02, 0x01, 0x11, 0x0E),
+    "4": (0x02, 0x06, 0x0A, 0x12, 0x1F, 0x02, 0x02),
+    "5": (0x1F, 0x10, 0x1E, 0x01, 0x01, 0x11, 0x0E),
+    "6": (0x06, 0x08, 0x10, 0x1E, 0x11, 0x11, 0x0E),
+    "7": (0x1F, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08),
+    "8": (0x0E, 0x11, 0x11, 0x0E, 0x11, 0x11, 0x0E),
+    "9": (0x0E, 0x11, 0x11, 0x0F, 0x01, 0x02, 0x0C),
+    " ": (0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00),
+    ".": (0x00, 0x00, 0x00, 0x00, 0x00, 0x0C, 0x0C),
+    ",": (0x00, 0x00, 0x00, 0x00, 0x0C, 0x04, 0x08),
+    "-": (0x00, 0x00, 0x00, 0x0E, 0x00, 0x00, 0x00),
+    "'": (0x04, 0x04, 0x08, 0x00, 0x00, 0x00, 0x00),
+    "!": (0x04, 0x04, 0x04, 0x04, 0x04, 0x00, 0x04),
+    "?": (0x0E, 0x11, 0x01, 0x06, 0x04, 0x00, 0x04),
+    "(": (0x02, 0x04, 0x08, 0x08, 0x08, 0x04, 0x02),
+    ")": (0x08, 0x04, 0x02, 0x02, 0x02, 0x04, 0x08),
+    "/": (0x01, 0x02, 0x02, 0x04, 0x08, 0x08, 0x10),
+    "$": (0x04, 0x0F, 0x14, 0x0E, 0x05, 0x1E, 0x04),
+    "%": (0x19, 0x1A, 0x02, 0x04, 0x08, 0x0B, 0x13),
+    "+": (0x00, 0x04, 0x04, 0x1F, 0x04, 0x04, 0x00),
+    ":": (0x00, 0x0C, 0x00, 0x0C, 0x00, 0x0C, 0x00),
+    ";": (0x00, 0x0C, 0x00, 0x0C, 0x04, 0x08, 0x00),
+    "=": (0x00, 0x00, 0x1F, 0x00, 0x1F, 0x00, 0x00),
+    "*": (0x00, 0x15, 0x0E, 0x1F, 0x0E, 0x15, 0x00),
+}
 
 
-def wrap_text(s, max_chars):
-    """Greedy word wrap into lines of at most max_chars characters."""
-    lines, cur = [], ""
-    for word in s.split(" "):
-        if cur and len(cur) + 1 + len(word) > max_chars:
-            lines.append(cur)
-            cur = word
+def measure(text, scale):
+    """Pixel width of text at the given scale."""
+    return len(text) * 6 * scale - scale if text else 0
+
+
+def fold(text, limit):
+    """Greedy word wrap into lines of at most limit characters."""
+    lines, current = [], ""
+    for word in text.split(" "):
+        if current and len(current) + 1 + len(word) > limit:
+            lines.append(current)
+            current = word
         else:
-            cur = (cur + " " + word).strip()
-    if cur:
-        lines.append(cur)
+            current = (current + " " + word).strip()
+    if current:
+        lines.append(current)
     return lines
 
 
-def png_bytes(canvas):
-    """Encode the canvas as a PNG (RGB, 8-bit, filter 0 each row)."""
+class Page:
+    """A SIZE x SIZE RGB canvas backed by one flat bytearray."""
+
+    def __init__(self, background):
+        self.buf = bytearray(rgb(background) * (SIZE * SIZE))
+
+    def dot(self, x, y, colour):
+        if 0 <= x < SIZE and 0 <= y < SIZE:
+            i = (y * SIZE + x) * 3
+            self.buf[i:i + 3] = bytes(rgb(colour))
+
+    def fill(self, x, y, w, h, colour):
+        paint = bytes(rgb(colour))
+        x0, x1 = max(x, 0), min(x + w, SIZE)
+        if x1 <= x0:
+            return
+        span = x1 - x0
+        for yy in range(max(y, 0), min(y + h, SIZE)):
+            base = (yy * SIZE + x0) * 3
+            self.buf[base:base + span * 3] = paint * span
+
+    def hbar(self, x, y, w, colour):
+        self.fill(x, y, w, 1, colour)
+
+    def vbar(self, x, y, h, colour):
+        self.fill(x, y, 1, h, colour)
+
+    def seg(self, x0, y0, x1, y1, colour, thick=1):
+        """Bresenham segment, thickened by square stamps."""
+        dx, dy = abs(x1 - x0), abs(y1 - y0)
+        sx = 1 if x0 < x1 else -1
+        sy = 1 if y0 < y1 else -1
+        err, x, y = dx - dy, x0, y0
+        half = thick // 2
+        while True:
+            for ox in range(-half, half + 1):
+                for oy in range(-half, half + 1):
+                    self.dot(x + ox, y + oy, colour)
+            if x == x1 and y == y1:
+                return
+            step = 2 * err
+            if step > -dy:
+                err -= dy
+                x += sx
+            if step < dx:
+                err += dx
+                y += sy
+
+    def path(self, points, colour, thick=1):
+        for (x0, y0), (x1, y1) in zip(points, points[1:]):
+            self.seg(x0, y0, x1, y1, colour, thick)
+
+    def disc(self, cx, cy, r, colour):
+        for yy in range(cy - r, cy + r + 1):
+            half = int((r * r - (yy - cy) ** 2) ** 0.5)
+            self.fill(cx - half, yy, 2 * half + 1, 1, colour)
+
+    def circ(self, cx, cy, r, colour, thick=2):
+        for yy in range(cy - r - thick, cy + r + thick + 1):
+            for xx in range(cx - r - thick, cx + r + thick + 1):
+                d = ((xx - cx) ** 2 + (yy - cy) ** 2) ** 0.5
+                if r - thick < d <= r:
+                    self.dot(xx, yy, colour)
+
+    def tri(self, x0, y0, x1, y1, x2, y2, colour):
+        lo_x, hi_x = min(x0, x1, x2), max(x0, x1, x2)
+        lo_y, hi_y = min(y0, y1, y2), max(y0, y1, y2)
+        den = (y1 - y2) * (x0 - x2) + (x2 - x1) * (y0 - y2)
+        if den == 0:
+            return
+        for yy in range(lo_y, hi_y + 1):
+            for xx in range(lo_x, hi_x + 1):
+                a = ((y1 - y2) * (xx - x2) + (x2 - x1) * (yy - y2)) / den
+                b = ((y2 - y0) * (xx - x2) + (x0 - x2) * (yy - y2)) / den
+                if a >= 0 and b >= 0 and 1 - a - b >= 0:
+                    self.dot(xx, yy, colour)
+
+    def glyph(self, x, y, ch, scale, colour):
+        rows = GLYPHS.get(ch, GLYPHS["?"])
+        for row, bits in enumerate(rows):
+            for col in range(5):
+                if (bits >> (4 - col)) & 1:
+                    self.fill(x + col * scale, y + row * scale,
+                              scale, scale, colour)
+
+    def word(self, x, y, text, scale, colour):
+        for i, ch in enumerate(text.upper()):
+            self.glyph(x + i * 6 * scale, y, ch, scale, colour)
+
+    def centred(self, y, text, scale, colour):
+        self.word((SIZE - measure(text, scale)) // 2, y, text, scale, colour)
+
+
+def encode(page):
+    """Serialise the page as a PNG (8-bit RGB, no filtering)."""
     raw = bytearray()
-    stride = canvas.w * 3
-    for y in range(canvas.h):
+    stride = SIZE * 3
+    for y in range(SIZE):
         raw.append(0)
-        raw += canvas.px[y * stride:(y + 1) * stride]
+        raw += page.buf[y * stride:(y + 1) * stride]
 
-    def chunk(kind, data):
-        out = struct.pack(">I", len(data)) + kind + data
-        out += struct.pack(">I", binascii.crc32(kind + data) & 0xFFFFFFFF)
-        return out
+    def block(tag, payload):
+        head = struct.pack(">I", len(payload)) + tag + payload
+        tail = struct.pack(">I", binascii.crc32(tag + payload) & 0xFFFFFFFF)
+        return head + tail
 
-    ihdr = struct.pack(">IIBBBBB", canvas.w, canvas.h, 8, 2, 0, 0, 0)
-    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr)
-            + chunk(b"IDAT", zlib.compress(bytes(raw), 9))
-            + chunk(b"IEND", b""))
+    header = struct.pack(">IIBBBBB", SIZE, SIZE, 8, 2, 0, 0, 0)
+    return (b"\x89PNG\r\n\x1a\n" + block(b"IHDR", header)
+            + block(b"IDAT", zlib.compress(bytes(raw), 9))
+            + block(b"IEND", b""))
 
 
 # ---------------------------------------------------------------- icons
+# Each icon draws inside a square of side s at (x, y) on a white card.
 
-def icon_chart(c, x, y, s):
-    """Rising line that falls sharply: the market on the news."""
-    c.rect(x, y, s, s, WHITE)
-    c.rect(x, y, s, 3, NAVY)
-    c.rect(x, y, 3, s, NAVY)
-    pts = [(x + 8, y + s - 14), (x + s // 3, y + s // 2),
-           (x + 2 * s // 3, y + 16), (x + s - 10, y + s - 18)]
-    c.polyline(pts, GREEN, 3)
-    c.line(pts[2][0], pts[2][1], pts[3][0], pts[3][1], RED, 3)
-    c.line(pts[3][0] - 12, pts[3][1] - 2, pts[3][0], pts[3][1], RED, 3)
-    c.line(pts[3][0] - 2, pts[3][1] - 12, pts[3][0], pts[3][1], RED, 3)
-
-
-def icon_camera(c, x, y, s):
-    """Film camera: the cinema."""
-    c.rect(x, y, s, s, WHITE)
-    c.rect(x + 8, y + 10, s - 16, s - 26, INK)
-    c.rect(x + 8, y + 10, s - 16, 8, NAVY)
-    c.circle(x + s // 2, y + s // 2 + 6, 16, SKY)
-    c.ring(x + s // 2, y + s // 2 + 6, 16, WHITE, 3)
-    c.circle(x + s // 2, y + s // 2 + 6, 6, INK)
-    c.rect(x + s - 14, y + 12, 6, 6, GOLD)
-    c.rect(x + s - 14, y + 26, 6, 6, GOLD)
-
-
-def icon_flags(c, x, y, s):
-    """Two flags on poles: China and North Korea meet in Beijing."""
-    c.rect(x, y, s, s, WHITE)
-    c.vline(x + 14, y + 8, s - 16, INK)
-    c.vline(x + s - 16, y + 8, s - 16, INK)
-    # China: red flag, five small stars.
-    c.rect(x + 16, y + 8, 24, 16, RED)
-    c.circle(x + 21, y + 13, 2, GOLD)
-    c.circle(x + 27, y + 11, 1, GOLD)
-    c.circle(x + 30, y + 14, 1, GOLD)
-    c.circle(x + 27, y + 17, 1, GOLD)
-    c.circle(x + 23, y + 17, 1, GOLD)
-    # North Korea: blue / white / red stripes.
-    c.rect(x + s - 14, y + 8, 24, 16, (0, 74, 153))
-    c.rect(x + s - 14, y + 12, 24, 8, WHITE)
-    c.rect(x + s - 14, y + 14, 24, 4, RED)
-    c.circle(x + s - 9, y + 16, 2, RED)
-
-
-def icon_parliament(c, x, y, s):
-    """A parliament building: columns under a pediment."""
-    c.rect(x, y, s, s, WHITE)
-    c.triangle(x + 8, y + 26, x + s - 8, y + 26, x + s // 2, y + 10, NAVY)
-    c.rect(x + 12, y + 26, s - 24, 4, NAVY)
-    for i in range(4):
-        cx = x + 16 + i * (s - 32) // 3
-        c.rect(cx, y + 32, 6, s - 44, NAVY)
-    c.rect(x + 8, y + s - 12, s - 16, 4, NAVY)
-
-
-def icon_building(c, x, y, s):
-    """A city building under smoke: strikes on Kyiv."""
-    c.rect(x, y, s, s, WHITE)
-    c.circle(x + s // 2 - 8, y + 12, 8, GREY)
-    c.circle(x + s // 2 + 10, y + 8, 10, GREY)
-    c.circle(x + s // 2 + 2, y + 20, 7, LIGHT_GREY)
-    c.rect(x + 12, y + 30, s - 24, s - 42, NAVY)
-    for r in range(3):
-        for col in range(4):
-            c.rect(x + 20 + col * 12, y + 38 + r * 12, 6, 6, GOLD)
-    c.triangle(x + s // 2 - 6, y + 30, x + s // 2 + 6, y + 30,
-               x + s // 2, y + 18, RED)
-
-
-def icon_fence(c, x, y, s):
-    """A closed border fence."""
-    c.rect(x, y, s, s, WHITE)
-    for i in range(5):
-        cx = x + 10 + i * (s - 20) // 4
-        c.rect(cx, y + 12, 4, s - 24, INK)
-    c.rect(x + 6, y + 22, s - 12, 4, RED)
-    c.rect(x + 6, y + s - 26, s - 12, 4, RED)
-    c.line(x + 8, y + s - 14, x + s - 8, y + 14, RED, 3)
-
-
-def icon_storm(c, x, y, s):
-    """Rain cloud over waves: the California storm."""
-    c.rect(x, y, s, s, WHITE)
-    c.circle(x + s // 2 - 12, y + 24, 14, NAVY)
-    c.circle(x + s // 2 + 8, y + 20, 16, NAVY)
-    c.circle(x + s // 2 + 2, y + 30, 16, NAVY)
-    c.rect(x + s // 2 - 26, y + 30, 54, 10, NAVY)
-    for i in range(3):
-        rx = x + 16 + i * 18
-        c.line(rx, y + 48, rx - 6, y + 62, SKY, 3)
-    c.polyline([(x + 8, y + s - 12), (x + 20, y + s - 20),
-                (x + 32, y + s - 12), (x + 44, y + s - 20),
-                (x + 56, y + s - 12)], SKY, 3)
-
-
-# ---------------------------------------------------------------- layout
-
-def icon_plane(c, x, y, s):
-    """A plane coming home: Gonzalez returns to Caracas."""
-    c.rect(x, y, s, s, WHITE)
-    # Sky and runway.
-    c.rect(x, y, s, s - 14, SKY)
-    c.rect(x, y + s - 14, s, 14, INK)
-    c.rect(x, y + s - 14, s, 2, WHITE)
-    # Fuselage, nose, tail, wings.
-    c.rect(x + 8, y + 22, s - 20, 10, NAVY)
-    c.triangle(x + s - 12, y + 22, x + s - 12, y + 32,
-               x + s - 2, y + 27, NAVY)
-    c.triangle(x + 14, y + 22, x + 20, y + 22, x + 14, y + 12, NAVY)
-    c.triangle(x + 24, y + 32, x + 36, y + 32, x + 30, y + 44, NAVY)
-    c.triangle(x + 30, y + 22, x + 44, y + 22, x + 37, y + 10, NAVY)
-    for wx in (18, 28, 38):
-        c.rect(x + wx, y + 24, 5, 5, SKY)
-
-
-def icon_ship(c, x, y, s):
-    """A tanker in the Gulf, with a sea mine below."""
-    c.rect(x, y, s, s, WHITE)
-    c.rect(x, y, s, s - 18, SKY)
-    # Hull and bridge.
-    c.triangle(x + 10, y + 34, x + s - 10, y + 34, x + s - 16, y + 46, NAVY)
-    c.rect(x + 10, y + 34, s - 20, 12, NAVY)
-    c.rect(x + s - 26, y + 22, 12, 12, NAVY)
-    c.vline(x + 16, y + 18, 16, NAVY)
-    # Waves.
-    c.polyline([(x + 6, y + s - 14), (x + 18, y + s - 20),
-                (x + 30, y + s - 14), (x + 42, y + s - 20),
-                (x + 54, y + s - 14)], SKY, 3)
-    # Sea mine: spiked circle.
+def pic_ship(p, x, y, s):
+    """A tanker crossing the Gulf, a sea mine under the waves."""
+    p.fill(x, y, s, s, "white")
+    p.fill(x, y, s, s - 18, "sky")
+    p.tri(x + 10, y + 34, x + s - 10, y + 34, x + s - 16, y + 46, "navy")
+    p.fill(x + 10, y + 34, s - 20, 12, "navy")
+    p.fill(x + s - 26, y + 22, 12, 12, "navy")
+    p.vbar(x + 16, y + 18, 16, "navy")
+    p.path([(x + 6, y + s - 14), (x + 18, y + s - 20),
+            (x + 30, y + s - 14), (x + 42, y + s - 20),
+            (x + 54, y + s - 14)], "sky", 3)
     mx, my = x + s // 2, y + s - 8
-    c.circle(mx, my, 5, INK)
+    p.disc(mx, my, 5, "ink")
     for dx, dy in ((-7, 0), (7, 0), (0, -7), (-5, -5), (5, -5)):
-        c.line(mx, my, mx + dx, my + dy, INK, 2)
+        p.seg(mx, my, mx + dx, my + dy, "ink", 2)
 
 
-def icon_chip(c, x, y, s):
-    """A computer chip: the Nvidia hearing."""
-    c.rect(x, y, s, s, WHITE)
-    c.rect(x + 12, y + 12, s - 24, s - 24, INK)
-    c.rect(x + 20, y + 20, s - 40, s - 40, GREEN)
-    c.text(x + 24, y + 24, "NV", 2, WHITE)
+def pic_chip(p, x, y, s):
+    """A processor: the Senate hearing on smuggled Nvidia chips."""
+    p.fill(x, y, s, s, "white")
+    p.fill(x + 12, y + 12, s - 24, s - 24, "ink")
+    p.fill(x + 20, y + 20, s - 40, s - 40, "green")
+    p.word(x + 24, y + 24, "NV", 2, "white")
     for i in range(4):
         px = x + 16 + i * 10
-        c.rect(px, y + 6, 4, 6, INK)
-        c.rect(px, y + s - 12, 4, 6, INK)
+        p.fill(px, y + 6, 4, 6, "ink")
+        p.fill(px, y + s - 12, 4, 6, "ink")
         py = y + 16 + i * 10
-        c.rect(x + 6, py, 6, 4, INK)
-        c.rect(x + s - 12, py, 6, 4, INK)
+        p.fill(x + 6, py, 6, 4, "ink")
+        p.fill(x + s - 12, py, 6, 4, "ink")
 
 
-def icon_helmet(c, x, y, s):
-    """A blue peacekeeper helmet: the Gaza force."""
-    c.rect(x, y, s, s, WHITE)
-    c.circle(x + s // 2, y + 32, 18, (0, 90, 180))
-    c.rect(x + s // 2 - 18, y + 32, 36, 8, (0, 90, 180))
-    c.rect(x + 10, y + 40, s - 20, 5, (0, 90, 180))
-    c.rect(x + s // 2 - 3, y + 12, 6, 8, (0, 90, 180))
-    c.text(x + s // 2 - 6, y + 20, "UN", 2, WHITE)
+def pic_strike(p, x, y, s):
+    """A tower block under smoke: the strikes on Kyiv."""
+    p.fill(x, y, s, s, "white")
+    p.disc(x + s // 2 - 8, y + 12, 8, "grey")
+    p.disc(x + s // 2 + 10, y + 8, 10, "grey")
+    p.disc(x + s // 2 + 2, y + 20, 7, "pale")
+    p.fill(x + 12, y + 30, s - 24, s - 42, "navy")
+    for r in range(3):
+        for c in range(4):
+            p.fill(x + 20 + c * 12, y + 38 + r * 12, 6, 6, "gold")
+    p.tri(x + s // 2 - 6, y + 30, x + s // 2 + 6, y + 30,
+          x + s // 2, y + 18, "red")
 
 
-def icon_ballot(c, x, y, s):
-    """A ballot box: Serbia's boycotted vote."""
-    c.rect(x, y, s, s, WHITE)
-    c.rect(x + 10, y + 24, s - 20, s - 32, NAVY)
-    c.rect(x + 6, y + 18, s - 12, 8, NAVY)
-    c.rect(x + s // 2 - 8, y + 20, 16, 3, WHITE)
-    c.rect(x + s // 2 - 5, y + 6, 10, 12, WHITE)
-    c.rect(x + s // 2 - 5, y + 6, 10, 12, INK)
-    c.rect(x + s // 2 - 5, y + 6, 10, 3, WHITE)
-    c.text(x + 10, y + 34, "VOTE", 2, WHITE)
+def pic_helmet(p, x, y, s):
+    """A blue peacekeeper helmet: the Gaza stabilisation force."""
+    p.fill(x, y, s, s, "white")
+    p.disc(x + s // 2, y + 32, 18, "peace")
+    p.fill(x + s // 2 - 18, y + 32, 36, 8, "peace")
+    p.fill(x + 10, y + 40, s - 20, 5, "peace")
+    p.fill(x + s // 2 - 3, y + 12, 6, 8, "peace")
+    p.word(x + s // 2 - 6, y + 20, "UN", 2, "white")
+
+
+def pic_ballot(p, x, y, s):
+    """A ballot box: Serbia's boycotted presidential vote."""
+    p.fill(x, y, s, s, "white")
+    p.fill(x + 10, y + 24, s - 20, s - 32, "navy")
+    p.fill(x + 6, y + 18, s - 12, 8, "navy")
+    p.fill(x + s // 2 - 8, y + 20, 16, 3, "white")
+    p.fill(x + s // 2 - 5, y + 6, 10, 12, "ink")
+    p.fill(x + s // 2 - 5, y + 6, 10, 3, "white")
+    p.word(x + 10, y + 34, "VOTE", 2, "white")
+
+
+def pic_chart(p, x, y, s):
+    """A market line that climbs, then falls hard: the rate shock."""
+    p.fill(x, y, s, s, "white")
+    p.fill(x, y, s, 3, "navy")
+    p.fill(x, y, 3, s, "navy")
+    pts = [(x + 8, y + s - 14), (x + s // 3, y + s // 2),
+           (x + 2 * s // 3, y + 16), (x + s - 10, y + s - 18)]
+    p.path(pts[:3], "green", 3)
+    p.seg(pts[2][0], pts[2][1], pts[3][0], pts[3][1], "red", 3)
+    p.seg(pts[3][0] - 12, pts[3][1] - 2, pts[3][0], pts[3][1], "red", 3)
+    p.seg(pts[3][0] - 2, pts[3][1] - 12, pts[3][0], pts[3][1], "red", 3)
 
 
 # ---------------------------------------------------------------- layout
 
-STORIES = [
+ROWS = [
     ("GULF ON THE BRINK",
      "IRAN TAKES US BLOCKADE TO UN; TANKERS HIT MINES.",
-     icon_ship),
+     pic_ship),
     ("HUANG GRILLED",
      "NVIDIA CHIEF ADMITS CHIPS SMUGGLED TO CHINA.",
-     icon_chip),
+     pic_chip),
     ("KYIV MOURNS 13",
      "GERMAN EMBASSY HIT; BERLIN PLEDGES MISSILES.",
-     icon_building),
+     pic_strike),
     ("GAZA FORCE AGREED",
      "500 TROOPS TO DEPLOY WITHIN TWO MONTHS.",
-     icon_helmet),
+     pic_helmet),
     ("SERBIA BOYCOTT",
      "VUCIC PARTY QUITS RACE; STUDENTS' MAN LEADS.",
-     icon_ballot),
+     pic_ballot),
     ("INDIA HIKES RATES",
      "SURPRISE HALF-POINT RISE JOLTS MARKETS.",
-     icon_chart),
+     pic_chart),
 ]
 
 
-def build_image():
-    c = Canvas(W, H, PAPER)
+def compose():
+    p = Page("paper")
 
     # Masthead: the paper's name and the day it sums up.
-    c.rect(0, 0, W, 116, NAVY)
-    c.text_centered(16, "THE WORLD TODAY", 6, WHITE)
-    c.text_centered(78, "FRIDAY 4 DECEMBER 2026", 3, GOLD)
-    c.rect(0, 116, W, 4, GOLD)
+    p.fill(0, 0, SIZE, 116, "navy")
+    p.centred(16, "THE WORLD TODAY", 6, "white")
+    p.centred(78, "FRIDAY 4 DECEMBER 2026", 3, "gold")
+    p.fill(0, 116, SIZE, 4, "gold")
 
-    # Lead story: Gonzalez returns to Venezuela.
-    c.text(32, 140, "GONZALEZ", 8, INK)
-    c.text(32, 212, "COMES HOME", 8, RED)
+    # Lead story: Gonzalez comes home to Venezuela.
+    p.word(32, 140, "GONZALEZ", 8, "ink")
+    p.word(32, 212, "COMES HOME", 8, "red")
     lead = ("Exiled leader, 77, lands in Caracas "
             "after two years in Spain. Crowds chant "
             "'elections now' as Machado greets him.")
-    for i, line in enumerate(wrap_text(lead, 31)):
-        c.text(32, 292 + i * 24, line, 3, INK)
+    for i, line in enumerate(fold(lead, 31)):
+        p.word(32, 292 + i * 24, line, 3, "ink")
 
     # Lead art: the Venezuelan flag, flown again at home.
-    c.rect(640, 140, 352, 240, WHITE)
+    p.fill(640, 140, 352, 240, "white")
     for k in range(3):
-        c.rect(640, 140 + k, 352, 1, NAVY)
-        c.rect(640 + k, 140, 1, 240, NAVY)
-        c.rect(640, 377 - k, 352, 1, NAVY)
-        c.rect(989 - k, 140, 1, 240, NAVY)
-    # Yellow, blue, red stripes.
-    c.rect(656, 154, 320, 56, (252, 195, 0))
-    c.rect(656, 210, 320, 56, (0, 60, 180))
-    c.rect(656, 266, 320, 56, (210, 0, 0))
-    # Eight stars in an arc on the blue stripe.
+        p.fill(640, 140 + k, 352, 1, "navy")
+        p.fill(640 + k, 140, 1, 240, "navy")
+        p.fill(640, 377 - k, 352, 1, "navy")
+        p.fill(989 - k, 140, 1, 240, "navy")
+    p.fill(656, 154, 320, 56, "flagyellow")
+    p.fill(656, 210, 320, 56, "flagblue")
+    p.fill(656, 266, 320, 56, "flagred")
     for i in range(8):
         sx = 700 + i * 36
         sy = 238 - abs(i - 3.5) * 4
-        c.circle(int(sx), int(sy), 4, WHITE)
-    c.text(656, 336, "THE FLAG FLIES AGAIN", 2, INK)
-    c.text(656, 352, "ELECTIONS NEXT YEAR", 2, GREY)
+        p.disc(int(sx), int(sy), 4, "white")
+    p.word(656, 336, "THE FLAG FLIES AGAIN", 2, "ink")
+    p.word(656, 352, "ELECTIONS NEXT YEAR", 2, "grey")
 
     # Rule, then the day's other stories, one row each.
-    c.rect(24, 404, W - 48, 3, INK)
+    p.fill(24, 404, SIZE - 48, 3, "ink")
     y = 424
-    for headline, caption, icon in STORIES:
-        icon(c, 32, y + 4, 64)
-        c.text(116, y + 6, headline, 4, INK)
-        c.text(116, y + 44, caption, 3, INK)
+    for headline, caption, draw in ROWS:
+        draw(p, 32, y + 4, 64)
+        p.word(116, y + 6, headline, 4, "ink")
+        p.word(116, y + 44, caption, 3, "ink")
         y += 86
-    # y is now 940; a hairline closes the list.
-    c.rect(24, 936, W - 48, 2, LIGHT_GREY)
+    p.fill(24, 936, SIZE - 48, 2, "pale")
 
     # Footer strip: the rest of the day.
-    c.rect(0, 952, W, 72, NAVY)
-    c.text_centered(962, "ALSO: TRUMP SIGNS PERMITTING BILL - BITCOIN TUMBLES",
-                    3, WHITE)
-    c.text_centered(990, "EU CUTS RELOCATION PLEDGES - GAIA MAPS THE MILKY WAY",
-                    3, GOLD)
-    return c
+    p.fill(0, 952, SIZE, 72, "navy")
+    p.centred(962, "ALSO: TRUMP SIGNS PERMITTING BILL - BITCOIN TUMBLES",
+              3, "white")
+    p.centred(990, "EU CUTS RELOCATION PLEDGES - GAIA MAPS THE MILKY WAY",
+              3, "gold")
+    return p
 
 
 def main():
     out_dir = os.environ.get("MAKEFUN_OUTPUT_DIR", "/output")
     os.makedirs(out_dir, exist_ok=True)
-    data = png_bytes(build_image())
+    data = encode(compose())
     with open(os.path.join(out_dir, "entry.png"), "wb") as f:
         f.write(data)
 
